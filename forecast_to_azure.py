@@ -16,35 +16,35 @@ conn_str = (
     "Connection Timeout=30;"
 )
 
-# -----------------------------
-# Create table (run once)
-# -----------------------------
-def create_table():
-    conn = pyodbc.connect(conn_str)
-    cursor = conn.cursor()
+# # -----------------------------
+# # Create table (run once)
+# # -----------------------------
+# def create_table():
+#     conn = pyodbc.connect(conn_str)
+#     cursor = conn.cursor()
 
-    cursor.execute("""
-        IF NOT EXISTS (
-            SELECT * FROM sysobjects WHERE name='ext_forecasts' AND xtype='U'
-        )
-        CREATE TABLE ext_forecasts (
-            station_id VARCHAR(50) NOT NULL,
-            dt DATETIMEOFFSET NOT NULL,
-            param VARCHAR(50) NULL,
+#     cursor.execute("""
+#         IF NOT EXISTS (
+#             SELECT * FROM sysobjects WHERE name='ext_forecasts' AND xtype='U'
+#         )
+#         CREATE TABLE ext_forecasts (
+#             station_id VARCHAR(50) NOT NULL,
+#             dt DATETIMEOFFSET NOT NULL,
+#             param VARCHAR(50) NULL,
 
-            val FLOAT NULL,
-            upper FLOAT NULL,
-            lower FLOAT NULL,
+#             val FLOAT NULL,
+#             upper FLOAT NULL,
+#             lower FLOAT NULL,
 
-            last_updated DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET(),
+#             last_updated DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET(),
 
-            CONSTRAINT PK_ext_forecasts PRIMARY KEY (station_id, dt)
-        );
-    """)
+#             CONSTRAINT PK_ext_forecasts PRIMARY KEY (station_id, dt)
+#         );
+#     """)
 
-    conn.commit()
-    conn.close()
-    print("Table ready.")
+#     conn.commit()
+#     conn.close()
+#     print("Table ready.")
 
 # -----------------------------
 # Helper: parse ISO time
@@ -87,7 +87,7 @@ def upload_forecast_json(filename):
                 param = None  # placeholder for now
 
                 cursor.execute("""
-                    MERGE ext_forecasts AS target
+                    MERGE ext_forecast AS target
                     USING (VALUES (?, ?, ?, ?, ?, ?)) AS source
                         (station_id, dt, param, val, upper, lower)
                     ON target.station_id = source.station_id
