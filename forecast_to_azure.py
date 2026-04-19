@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 conn_str = (
     "DRIVER={ODBC Driver 18 for SQL Server};"
     "SERVER=sfas-observations.database.windows.net,1433;"
-    "DATABASE=flood_map_data;"
+    "DATABASE=observations;"
     "UID=CloudSA483abf1a;"
     "PWD=Password123;"
     "Encrypt=yes;"
@@ -125,4 +125,4 @@ def upload_forecast_json(filename):
 # Run
 # -----------------------------
 if __name__ == "__main__":
-    upload_forecast_json("forecast.json")
+    upload_forecast_json("forecast/forecast.json")
