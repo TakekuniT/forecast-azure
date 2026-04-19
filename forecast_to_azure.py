@@ -1,7 +1,6 @@
 import json
-import re
-from shapely.geometry import shape
 import pyodbc
+from datetime import datetime, timezone
 
 # -----------------------------
 # Configuration
@@ -18,100 +17,112 @@ conn_str = (
 )
 
 # -----------------------------
-# Helper: extract percentile
+# Create table (run once)
 # -----------------------------
-def extract_percentile(filename):
-    """
-    Extracts percentile like '05', '50', '95' from filename.
-    Example: flood_depth_bbaynorth_05th.geojson -> 05
-    """
-    match = re.search(r'_(\d{2})th', filename)
-    if match:
-        return match.group(1)
-    else:
-        raise ValueError(f"Could not extract percentile from {filename}")
+def create_table():
+    conn = pyodbc.connect(conn_str)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        IF NOT EXISTS (
+            SELECT * FROM sysobjects WHERE name='ext_forecasts' AND xtype='U'
+        )
+        CREATE TABLE ext_forecasts (
+            station_id VARCHAR(50) NOT NULL,
+            dt DATETIMEOFFSET NOT NULL,
+            param VARCHAR(50) NULL,
+
+            val FLOAT NULL,
+            upper FLOAT NULL,
+            lower FLOAT NULL,
+
+            last_updated DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET(),
+
+            CONSTRAINT PK_ext_forecasts PRIMARY KEY (station_id, dt)
+        );
+    """)
+
+    conn.commit()
+    conn.close()
+    print("Table ready.")
 
 # -----------------------------
-# Main function: insert data
+# Helper: parse ISO time
 # -----------------------------
-def upload_geojson_to_db(filename):
+def parse_time(t):
+    return datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
+
+# -----------------------------
+# Upload JSON
+# -----------------------------
+def upload_forecast_json(filename):
     try:
-        percentile = extract_percentile(filename)
-        flood_table = f"Flood_Map_Data_{percentile}"
-
-        # Load GeoJSON
         print(f"Opening {filename}...")
-        with open(filename, 'r') as f:
+        with open(filename, "r") as f:
             data = json.load(f)
 
-        print(f"Processing {len(data['features'])} features...")
+        times = data["time"]
+        stations = data["stations"]
 
-        # Connect to Azure SQL
         conn = pyodbc.connect(conn_str)
         cursor = conn.cursor()
 
-        # Drop table if exists & create new
-        cursor.execute(f"""
-            IF OBJECT_ID(N'{flood_table}', N'U') IS NOT NULL
-                DROP TABLE {flood_table};
+        total_rows = 0
 
-            CREATE TABLE {flood_table} (
-                id INT IDENTITY(1,1) PRIMARY KEY NOT NULL,
-                polygon_id INTEGER NOT NULL,
-                time DATETIMEOFFSET NOT NULL DEFAULT SYSDATETIMEOFFSET(),
-                flooded INTEGER NOT NULL,
-                depth_class INTEGER NOT NULL,
-                depth_min FLOAT NULL,
-                depth_max FLOAT NULL,
-                area_sq_km FLOAT NULL,
-                geometry GEOMETRY NOT NULL
-            );
-        """)
-        conn.commit()
-        print(f"Table {flood_table} created.")
+        for station in stations:
+            sid = station["sid"]
+            vals = station["val"]
 
-        # Insert each polygon
-        for i, feature in enumerate(data['features'], 1):
-            props = feature.get('properties', {})
-            geom = feature.get('geometry')
+            uppers = station.get("upper", [None] * len(vals))
+            lowers = station.get("lower", [None] * len(vals))
 
-            if not geom:
-                continue
+            for i in range(len(times)):
+                dt_str = times[i]
+                dt = parse_time(dt_str)
 
-            wkt_geom = shape(geom).wkt
+                val = vals[i]
+                upper = uppers[i] if i < len(uppers) else None
+                lower = lowers[i] if i < len(lowers) else None
 
-            flooded = props.get('flooded', 0)
-            d_class = props.get('depth_class', 0)
-            d_min = props.get('depth_min_m')
-            d_max = props.get('depth_max_m')
-            poly_id = props.get('polygon_id', i)
-            area = props.get('area_sq_km')
+                param = None  # placeholder for now
 
-            cursor.execute(f"""
-                INSERT INTO {flood_table} 
-                (polygon_id, flooded, depth_class, depth_min, depth_max, area_sq_km, geometry)
-                VALUES (?, ?, ?, ?, ?, ?, geometry::STGeomFromText(?, 4326))
-            """, poly_id, flooded, d_class,
-                 d_min if d_min is not None else None,
-                 d_max if d_max is not None else None,
-                 area if area is not None else None,
-                 wkt_geom)
+                cursor.execute("""
+                    MERGE ext_forecasts AS target
+                    USING (VALUES (?, ?, ?, ?, ?, ?)) AS source
+                        (station_id, dt, param, val, upper, lower)
+                    ON target.station_id = source.station_id
+                       AND target.dt = source.dt
 
-            # Commit every 100 rows to avoid huge transaction
-            if i % 100 == 0:
-                conn.commit()
+                    WHEN MATCHED THEN
+                        UPDATE SET
+                            param = source.param,
+                            val = source.val,
+                            upper = source.upper,
+                            lower = source.lower,
+                            last_updated = SYSDATETIMEOFFSET()
+
+                    WHEN NOT MATCHED THEN
+                        INSERT (station_id, dt, param, val, upper, lower)
+                        VALUES (source.station_id, source.dt, source.param,
+                                source.val, source.upper, source.lower);
+                """, sid, dt, param, val, upper, lower)
+
+                total_rows += 1
+
+                if total_rows % 500 == 0:
+                    conn.commit()
+                    print(f"{total_rows} rows processed...")
 
         conn.commit()
         conn.close()
-        print(f"Upload complete for {flood_table}!")
+
+        print(f"Upload complete! Total rows processed: {total_rows}")
 
     except Exception as e:
         print(f"Error: {e}")
 
 # -----------------------------
-# Run for all percentiles
+# Run
 # -----------------------------
 if __name__ == "__main__":
-    upload_geojson_to_db("geojson_folder/flood_depth_bbaynorth_05th.geojson")
-    upload_geojson_to_db("geojson_folder/flood_depth_bbaynorth_50th.geojson")
-    upload_geojson_to_db("geojson_folder/flood_depth_bbaynorth_95th.geojson")
+    upload_forecast_json("forecast.json")
