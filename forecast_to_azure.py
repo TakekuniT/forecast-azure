@@ -84,7 +84,7 @@ def upload_forecast_json(filename):
                 upper = uppers[i] if i < len(uppers) else None
                 lower = lowers[i] if i < len(lowers) else None
 
-                param = None  # placeholder for now
+                param = "water_level"
 
                 cursor.execute("""
                     MERGE ext_forecast AS target
