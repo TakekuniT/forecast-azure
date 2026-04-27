@@ -84,13 +84,13 @@ def upload_forecast_json(filename):
                 upper = uppers[i] if i < len(uppers) else None
                 lower = lowers[i] if i < len(lowers) else None
 
-                param = "water_level"
+                param = "UWL"
 
                 cursor.execute("""
                     MERGE ext_forecast AS target
                     USING (VALUES (?, ?, ?, ?, ?, ?)) AS source
-                        (station_id, dt, param, val, upper, lower)
-                    ON target.station_id = source.station_id
+                        (sid, dt, param, val, upper, lower)
+                    ON target.sid = source.sid
                        AND target.dt = source.dt
 
                     WHEN MATCHED THEN
@@ -102,8 +102,8 @@ def upload_forecast_json(filename):
                             last_updated = SYSDATETIMEOFFSET()
 
                     WHEN NOT MATCHED THEN
-                        INSERT (station_id, dt, param, val, upper, lower)
-                        VALUES (source.station_id, source.dt, source.param,
+                        INSERT (sid, dt, param, val, upper, lower)
+                        VALUES (source.sid, source.dt, source.param,
                                 source.val, source.upper, source.lower);
                 """, sid, dt, param, val, upper, lower)
 
